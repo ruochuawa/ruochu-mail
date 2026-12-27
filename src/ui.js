@@ -245,7 +245,7 @@ export function renderHtml(domain = 'example.test') {
       </div>
       <div id="reg-recovery-field" class="field hidden">
         <label>外部辅助验证邮箱（推荐填写，找回密码保底）</label>
-        <input id="a-recovery" type="email" placeholder="填写常用外部邮箱" />
+        <input id="a-recovery" type="email" placeholder="输入常用的个人验证邮箱" />
       </div>
       <div id="reg-invite-field" class="field hidden">
         <label>注册邀请码</label>
@@ -317,7 +317,7 @@ export function renderHtml(domain = 'example.test') {
         <div id="rec-status" class="hint-text"></div>
         <div class="field">
           <label>外部辅助验证邮箱（建议填 QQ / Gmail / 163 等外部邮箱）</label>
-          <input id="r-email" type="email" placeholder="填写常用外部邮箱" />
+          <input id="r-email" type="email" placeholder="输入绑定的辅助验证邮箱" />
         </div>
         <div class="field">
           <label>验证当前密码</label>
@@ -369,7 +369,7 @@ export function renderHtml(domain = 'example.test') {
       </div>
       <div class="field">
         <label>收件人邮箱</label>
-        <input id="c-to" type="email" placeholder="填写收件方邮箱地址" />
+        <input id="c-to" type="email" placeholder="输入收件人邮箱地址" />
       </div>
       <div class="field">
         <label>主题</label>
@@ -470,7 +470,7 @@ export function renderHtml(domain = 'example.test') {
       $('a-err').classList.add('hidden');
       $('a-ok').classList.add('hidden');
       if (!account) {
-        $('a-err').textContent = '请先输入账号用户名、域名邮箱或辅助邮箱';
+        $('a-err').textContent = '请先输入用户名、域名邮箱或辅助邮箱';
         return $('a-err').classList.remove('hidden');
       }
       const btn = $('btn-send-reset-code');

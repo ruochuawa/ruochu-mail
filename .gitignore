@@ -1,6 +1,8 @@
 node_modules/
-dist/
-*.db
-*.sqlite
-.env
+.wrangler/
 .dev.vars
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.log

@@ -1,68 +1,64 @@
-// 使用 Node.js 26 内置的 node:sqlite 模拟 Cloudflare D1，支持本机零依赖预览与自有服务器独立部署
+// 使用 Node.js 26 内置的 node:sqlite 模拟 Cloudflare D1（含 batch 事务与 RETURNING），支持本机零依赖预览
 import http from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
 import { pathToFileURL } from 'node:url';
 import worker, { ensureSchema } from './src/index.js';
 
-export const MAX_BODY_BYTES = 512 * 1024;
+export const MAX_BODY_BYTES = 1024 * 1024;
 
 export function createSqliteD1Adapter(dbPath = ':memory:') {
   const sqlite = new DatabaseSync(dbPath);
   sqlite.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
 
-  function makeStatement(sql, bound = []) {
+  const execOne = (sql, bound) => {
+    const stmt = sqlite.prepare(sql);
+    if (/^\s*select\b|\breturning\b/i.test(sql)) {
+      const results = stmt.all(...bound);
+      return { results, success: true };
+    }
+    const info = stmt.run(...bound);
     return {
-      bind(...args) {
-        return makeStatement(
-          sql,
-          args.map((v) => (v === undefined ? null : v))
-        );
-      },
-      _execNow() {
-        const stmt = sqlite.prepare(sql);
-        if (/^\s*(SELECT|PRAGMA|WITH)\b|\bRETURNING\b/i.test(sql)) {
-          const results = stmt.all(...bound);
-          return {
-            results,
-            success: true,
-            meta: { changes: results.length, last_row_id: 0 },
-          };
-        }
-        const info = stmt.run(...bound);
-        return {
-          results: [],
-          success: true,
-          meta: {
-            changes: Number(info.changes || 0),
-            last_row_id: Number(info.lastInsertRowid || 0),
-          },
-        };
-      },
-      async first(colName) {
-        const { results } = this._execNow();
-        const row = results[0] || null;
-        if (!row) return null;
-        return colName ? row[colName] : row;
-      },
-      async all() {
-        const { results } = this._execNow();
-        return { results, success: true };
-      },
-      async run() {
-        return this._execNow();
+      results: [],
+      success: true,
+      meta: {
+        changes: Number(info.changes || 0),
+        last_row_id: Number(info.lastInsertRowid || 0),
       },
     };
-  }
+  };
 
   return {
     _raw: sqlite,
     prepare(sql) {
-      return makeStatement(sql);
+      let bound = [];
+      const api = {
+        _sql: sql,
+        _getBound: () => bound,
+        bind(...args) {
+          bound = args.map((v) => (v === undefined ? null : v));
+          return api;
+        },
+        async first(colName) {
+          const stmt = sqlite.prepare(sql);
+          const row = stmt.get(...bound) || null;
+          if (!row) return null;
+          return colName ? row[colName] : row;
+        },
+        async all() {
+          const stmt = sqlite.prepare(sql);
+          const results = stmt.all(...bound);
+          return { results, success: true };
+        },
+        async run() {
+          return execOne(sql, bound);
+        },
+      };
+      return api;
     },
-    async batch(statements) {
+    async batch(stmts) {
       sqlite.exec('BEGIN IMMEDIATE');
       try {
-        const out = statements.map((s) => s._execNow());
+        const out = stmts.map((s) => execOne(s._sql, s._getBound()));
         sqlite.exec('COMMIT');
         return out;
       } catch (err) {
@@ -70,16 +66,13 @@ export function createSqliteD1Adapter(dbPath = ':memory:') {
         throw err;
       }
     },
-    close() {
-      sqlite.close();
-    },
   };
 }
 
 export async function readBodyLimited(req, maxBytes = MAX_BODY_BYTES) {
   const declaredLen = Number(req.headers?.['content-length']);
   if (Number.isFinite(declaredLen) && declaredLen > maxBytes) {
-    const err = new Error('请求体超出 512 KB 限制');
+    const err = new Error('请求体超出 1 MB 限制');
     err.statusCode = 413;
     throw err;
   }
@@ -89,7 +82,7 @@ export async function readBodyLimited(req, maxBytes = MAX_BODY_BYTES) {
     const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
     total += buf.length;
     if (total > maxBytes) {
-      const err = new Error('请求体超出 512 KB 限制');
+      const err = new Error('请求体超出 1 MB 限制');
       err.statusCode = 413;
       throw err;
     }
@@ -101,60 +94,55 @@ export async function readBodyLimited(req, maxBytes = MAX_BODY_BYTES) {
 export function resolveStartupConfig(envVars = process.env) {
   const port = Number(envVars.PORT || 4186);
   const host = String(envVars.HOST || '127.0.0.1').trim();
-  const rawSecret = String(envVars.TOKEN_SECRET || '').trim();
   const isLoopback = host === '127.0.0.1' || host === 'localhost';
+  const rawSecret = String(envVars.TOKEN_SECRET || '').trim();
 
   if (!isLoopback && !rawSecret) {
-    throw new Error(`当前监听地址为 ${host}（非本机回环），拒绝使用默认令牌密钥，请先设置环境变量 TOKEN_SECRET`);
+    throw new Error(`当前监听地址为 ${host}（非本机回环），请先通过环境变量 TOKEN_SECRET 设置强签名密钥`);
   }
 
   return {
     port,
     host,
-    tokenSecret: rawSecret || 'ruochu-local-preview-secret',
-    usingDefaultSecret: !rawSecret,
     dbFile: envVars.DB_FILE || ':memory:',
-    mailDomain: String(envVars.MAIL_DOMAIN || 'example.test').trim().toLowerCase(),
+    mailDomain: (envVars.MAIL_DOMAIN || 'example.test').trim().toLowerCase(),
+    tokenSecret: rawSecret || 'ruochu-mail-local-preview-secret',
     inviteCode: String(envVars.INVITE_CODE || '').trim(),
     resendApiKey: String(envVars.RESEND_API_KEY || '').trim(),
-    forwardMap: String(envVars.FORWARD_MAP || '{}').trim(),
+    forwardMap: String(envVars.FORWARD_MAP || '').trim(),
     seedDemo: envVars.SEED_DEMO !== '0' && (!envVars.DB_FILE || envVars.DB_FILE === ':memory:'),
   };
 }
 
-export async function seedDemoPreviewData(db, mailDomain = 'example.test', tokenSecret = 'ruochu-local-preview-secret') {
+export async function seedDemoPreviewData(db, domain = 'example.test') {
   await ensureSchema(db);
-  const seedEnv = {
-    DB: db,
-    MAIL_DOMAIN: mailDomain,
-    TOKEN_SECRET: tokenSecret,
-    INVITE_CODE: '',
-  };
-  const regReq = new Request('http://127.0.0.1:4186/api/auth/register', {
+  const demoEnv = { DB: db, MAIL_DOMAIN: domain, TOKEN_SECRET: 'seed-secret' };
+  const regReq = new Request('http://127.0.0.1/api/auth/register', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '127.0.0.1' },
     body: JSON.stringify({
       username: 'demo',
-      password: 'ruochu-local-preview',
+      password: 'demo-preview-password',
       prefix: 'demo',
     }),
   });
-  await worker.fetch(regReq, seedEnv);
+  await worker.fetch(regReq, demoEnv);
 
-  const toAddr = ['demo', mailDomain].join(String.fromCharCode(64));
-  const fromAddr = ['system', mailDomain].join(String.fromCharCode(64));
+  const inboxAddr = ['demo', domain].join('@');
+  const senderAddr = ['system', domain].join('@');
   await db
     .prepare(
       `INSERT OR IGNORE INTO emails (id, mailbox_address, folder, from_addr, to_addr, subject, text_body, html_body, is_read, created_at)
-       VALUES (?1, ?2, 'inbox', ?3, ?2, ?4, ?5, '', 0, ?6)`
+       VALUES (?, ?, 'inbox', ?, ?, ?, ?, '', 0, ?)`
     )
     .bind(
       'm_demo_welcome',
-      toAddr,
-      fromAddr,
-      '欢迎体验轻量多前缀域名邮箱本机预览',
-      '这是一个运行在 Node.js 内置 SQLite 上的本机预览环境。\n你可以在左侧栏随时新建不同前缀的子邮箱地址，用于区分不同来源的来信。',
-      Date.now() - 30000
+      inboxAddr,
+      senderAddr,
+      inboxAddr,
+      '欢迎使用 Ruochu Mail 本机预览',
+      '这是一封预置的示例收件。你可以在左侧新建更多同域邮箱前缀，或在 Cloudflare Workers 上接入 Email Routing 与 Resend 实现完整收发信。',
+      Date.now()
     )
     .run();
 }
@@ -170,7 +158,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
 
   const db = createSqliteD1Adapter(cfg.dbFile);
   if (cfg.seedDemo) {
-    await seedDemoPreviewData(db, cfg.mailDomain, cfg.tokenSecret);
+    await seedDemoPreviewData(db, cfg.mailDomain);
   } else {
     await ensureSchema(db);
   }
@@ -195,8 +183,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
         if (Array.isArray(v)) v.forEach((x) => headers.append(k, x));
         else if (v !== undefined) headers.set(k, v);
       }
-      if (!headers.has('CF-Connecting-IP')) {
-        headers.set('CF-Connecting-IP', req.socket?.remoteAddress || '127.0.0.1');
+      if (!headers.has('cf-connecting-ip')) {
+        headers.set('cf-connecting-ip', req.socket?.remoteAddress || '127.0.0.1');
       }
       const url = `http://${req.headers.host || `${cfg.host}:${cfg.port}`}${req.url}`;
       const webReq = new Request(url, {
@@ -214,8 +202,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       if (err && err.statusCode === 413) {
         res.statusCode = 413;
         res.setHeader('Content-Type', 'application/json; charset=utf-8');
-        res.setHeader('Connection', 'close');
-        res.end(JSON.stringify({ error: '请求体超出 512 KB 限制' }));
+        res.end(JSON.stringify({ error: '请求体超出 1 MB 限制' }));
         return;
       }
       console.error('[Ruochu Mail 内部异常]', err);
@@ -227,11 +214,11 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     }
   });
 
-  server.requestTimeout = 20000;
+  server.requestTimeout = 15000;
   server.headersTimeout = 10000;
 
   server.listen(cfg.port, cfg.host, () => {
-    const demoHint = cfg.seedDemo ? ' (演示账号: demo / 密码: ruochu-local-preview)' : '';
+    const demoHint = cfg.seedDemo ? ' (本机示例账号: demo / demo-preview-password)' : '';
     console.log(`Ruochu Mail 服务已启动: http://${cfg.host}:${cfg.port}/${demoHint}`);
   });
 }

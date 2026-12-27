@@ -1,19 +1,20 @@
 name = "ruochu-mail"
 main = "src/index.js"
-compatibility_date = "2026-01-01"
+compatibility_date = "2026-04-01"
 
 [vars]
 MAIL_DOMAIN = "example.com"
 
-# 可选环境变量与密钥配置说明：
-# wrangler secret put TOKEN_SECRET
-# wrangler secret put INVITE_CODE
-# wrangler secret put RESEND_API_KEY
-# 如需按收件地址自动转发到常用外部邮箱，可在变量或密钥中配置 JSON 映射表 FORWARD_MAP（键为域名收件地址，值为目标转发地址）
-
-# 部署至 Cloudflare Workers 前先创建 D1 数据库并填入 database_id：
-# wrangler d1 create ruochu-mail-db
-# wrangler d1 execute ruochu-mail-db --remote --file=./schema.sql
+# 部署前创建 D1 数据库并取消下方注释：
+#   npx wrangler d1 create ruochu-mail-db
+#   npx wrangler d1 execute ruochu-mail-db --remote --file=./schema.sql
+#
+# 必选/可选密钥通过 wrangler secret put 写入，切勿提交到仓库：
+#   TOKEN_SECRET   会话签名密钥
+#   RESEND_API_KEY 发信与找回密码验证码所用 Resend API Key（可选）
+#   INVITE_CODE    开启注册邀请码校验（可选）
+#   FORWARD_MAP    JSON 对象，键为本站收件地址、值为已验证的转发目标地址（可选）
+#
 # [[d1_databases]]
 # binding = "DB"
 # database_name = "ruochu-mail-db"

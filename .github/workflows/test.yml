@@ -1,24 +1,15 @@
-name: 自动测试
+name: test
 
 on:
   push:
-    branches: [main]
   pull_request:
-  workflow_dispatch:
-
-permissions:
-  contents: read
 
 jobs:
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
       - uses: actions/setup-node@v7
         with:
           node-version: '26'
-      - name: 运行测试
-        run: npm test
+      - run: npm test

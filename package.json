@@ -2,13 +2,14 @@
   "name": "ruochu-mail",
   "version": "1.0.0",
   "private": true,
-  "description": "轻量多前缀域名邮箱与收信自动转发服务（Cloudflare Workers + Email Routing + D1 / Node.js 26 SQLite）",
   "type": "module",
   "scripts": {
-    "test": "node --test test/mail.test.mjs",
-    "preview": "node local-server.mjs"
+    "test": "node --test",
+    "preview": "node local-server.mjs",
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy"
   },
   "engines": {
-    "node": ">=22.5.0"
+    "node": ">=26.0.0"
   }
 }
